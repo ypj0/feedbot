@@ -417,6 +417,8 @@ class ChargeDockNode(Node):
         self.distance_baseline = 0.0
         self.distance_increase_count = 0
         self.last_distance = 0.0
+        self.icp_attempted = False
+        self.pose_correction = None
         self.charging = False
         self.finished = False
         self.failed = False

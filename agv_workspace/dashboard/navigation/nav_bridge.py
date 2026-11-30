@@ -25,6 +25,8 @@ from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamp
 from nav2_msgs.action import NavigateToPose, ComputePathToPose
 from std_srvs.srv import Trigger
 from nav2_msgs.srv import LoadMap
+from lifecycle_msgs.srv import ChangeState, GetState
+from lifecycle_msgs.msg import Transition
 from nav_msgs.msg import OccupancyGrid, Path as NavPath
 from diagnostic_msgs.msg import DiagnosticArray
 from sensor_msgs.msg import LaserScan
@@ -40,6 +42,14 @@ CART_API = 'http://127.0.0.1:8099'
 MGR_API = 'http://127.0.0.1:8097'
 NAV_POINTS_FILE = os.path.join(MAPS_ROOT, 'nav_points.json')
 PENDING_DOCK_FILE = os.path.join(MAPS_ROOT, '.mapping_dock_config.json')
+NAV2_LIFECYCLE_NODES = [
+    'map_server',
+    'planner_server',
+    'controller_server',
+    'behavior_server',
+    'bt_navigator',
+    'velocity_smoother',
+]
 
 ERROR_TEXT = {
     200: '未知错误',
@@ -159,7 +169,15 @@ class NavNode(Node):
         self.route_active = False
         self.route_points = []
         self.route_index = 0
+        self.lifecycle_state_clients = {}
+        self.lifecycle_change_clients = {}
+        for node_name in NAV2_LIFECYCLE_NODES:
+            self.lifecycle_state_clients[node_name] = self.create_client(
+                GetState, '/' + node_name + '/get_state')
+            self.lifecycle_change_clients[node_name] = self.create_client(
+                ChangeState, '/' + node_name + '/change_state')
         self.create_timer(0.05, self.update)
+        self.create_timer(10.0, self.lifecycle_watchdog)
         self.auto_init_map()
 
 
@@ -302,6 +320,48 @@ class NavNode(Node):
             except Exception as error:
                 self.get_logger().warn('auto relocalize failed: %s' % error)
         threading.Thread(target=_run, daemon=True).start()
+
+    def _lifecycle_get(self, node_name, timeout=3.0):
+        client = self.lifecycle_state_clients[node_name]
+        if not client.wait_for_service(timeout_sec=timeout):
+            return None
+        future = client.call_async(GetState.Request())
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if future.done():
+                return future.result().current_state.id
+            time.sleep(0.02)
+        return None
+
+    def _lifecycle_change(self, node_name, transition_id, timeout=5.0):
+        client = self.lifecycle_change_clients[node_name]
+        if not client.wait_for_service(timeout_sec=timeout):
+            return False
+        request = ChangeState.Request()
+        request.transition = Transition()
+        request.transition.id = transition_id
+        future = client.call_async(request)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if future.done():
+                return future.result().success
+            time.sleep(0.02)
+        return False
+
+    def lifecycle_watchdog(self):
+        """自动恢复 Nav2 lifecycle：建图/切图或容器重启后节点可能变 inactive。"""
+        state = self._lifecycle_get('bt_navigator')
+        if state is None or state == 3:
+            return
+        self.get_logger().warn(
+            'lifecycle watchdog: bt_navigator state=%s, recovering Nav2' % state)
+        for node_name in NAV2_LIFECYCLE_NODES:
+            node_state = self._lifecycle_get(node_name)
+            if node_state is None or node_state == 3:
+                continue
+            self._lifecycle_change(node_name, 1)  # TRANSITION_CONFIGURE
+            self._lifecycle_change(node_name, 3)  # TRANSITION_ACTIVATE
+            time.sleep(0.2)
 
     def auto_init_map(self):
         """开机自恢复：容器重启后自动加载当前地图并启动 Cartographer 定位。"""
