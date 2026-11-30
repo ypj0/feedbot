@@ -128,8 +128,10 @@ public:
 
     cmd_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(
       "/wheel/cmd_vel", rclcpp::SensorDataQoS());
+    rclcpp::QoS pose_qos(10);
+    pose_qos.transient_local();
     pose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      "/amcl_pose", 10,
+      "/amcl_pose", pose_qos,
       [this](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr msg) {
         robot_[0] = msg->pose.pose.position.x;
         robot_[1] = msg->pose.pose.position.y;
