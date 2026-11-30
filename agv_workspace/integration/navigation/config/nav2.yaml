@@ -102,7 +102,7 @@ planner_server:
       minimum_turning_radius: 0.1
       analytic_expansion_ratio: 3.5
       analytic_expansion_max_length: 3.0
-      motion_model_for_search: "DUBIN"
+      motion_model_for_search: "REEDS_SHEPP"
       cost_penalty: 2.0
 
 global_costmap:
