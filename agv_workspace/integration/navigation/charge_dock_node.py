@@ -69,6 +69,8 @@ class ChargeDockNode(Node):
         self.declare_parameter('search_rotate_speed', 0.3)
         self.declare_parameter('icp_rms_threshold', 0.05)
         self.declare_parameter('icp_inlier_ratio', 0.5)
+        self.declare_parameter('reverse_kp_yaw', 1.2)
+        self.declare_parameter('reverse_kp_lat', 0.8)
 
         self.cfg_path = self.get_parameter('config').value
         self.abort_angle = self.get_parameter('abort_angle').value
@@ -88,6 +90,8 @@ class ChargeDockNode(Node):
         self.search_rotate_speed = self.get_parameter('search_rotate_speed').value
         self.icp_rms_threshold = self.get_parameter('icp_rms_threshold').value
         self.icp_inlier_ratio = self.get_parameter('icp_inlier_ratio').value
+        self.reverse_kp_yaw = self.get_parameter('reverse_kp_yaw').value
+        self.reverse_kp_lat = self.get_parameter('reverse_kp_lat').value
 
         self.dock = None          # [x, y, yaw]
         self.pre_dock = None      # [x, y, yaw]
@@ -541,11 +545,12 @@ class ChargeDockNode(Node):
         return self.corrected_robot()
 
     def docked_target(self):
-        """最终倒车目标：初始点（上桩实测位姿）；无初始点时退回桩位姿。"""
-        if self.docked_pose is None:
-            return self.dock
-        return [self.docked_pose[0], self.docked_pose[1],
-                norm_angle(self.docked_pose[2] - math.pi)]
+        """最终倒车目标：只使用标定的充电点，不使用初始点。
+
+        标定时充电桩与充电点位于同一直线，倒车时保持底盘当前定位与
+        充电点共线，并沿该直线后退即可。
+        """
+        return self.dock
 
     def try_icp_once(self):
         """导航到 pre_dock 后只做一次模板 ICP 精定位，不旋转找桩。"""
@@ -676,7 +681,7 @@ class ChargeDockNode(Node):
             'err=%.2f deg dist=%.3f rev=%s yaw_ok=%s' % (
                 r[0], r[1], math.degrees(r[2]), d[0], d[1], math.degrees(d[2]),
                 math.degrees(error), distance, not rotate, self.yaw_reached))
-        self.final_slice(error, distance, reverse=not rotate)
+        self.final_slice(error, distance, reverse=not rotate, robot=r, target=d)
         if self.chargedis_threshold <= distance:
             return True
         if not self.yaw_reached:
@@ -689,11 +694,24 @@ class ChargeDockNode(Node):
         self.progress_count += 1
         return self.progress_count <= self.final_stall_ticks
 
-    def final_slice(self, error, distance, reverse):
+    def final_slice(self, error, distance, reverse, robot=None, target=None):
         if reverse:
             self.yaw_reached = True
             self.twist_lin = max(self.twist_lin - 0.01, self.backward_speed)
-            self.twist_ang = 0.0
+            # 倒车阶段闭环：让底盘始终保持在“充电点所在直线”上。
+            # 轴方向取 target.yaw + pi，即倒车时车体应保持的朝向。
+            if robot is not None and target is not None:
+                axis = norm_angle(target[2] + math.pi)
+                ux, uy = math.cos(axis), math.sin(axis)
+                vx, vy = robot[0] - target[0], robot[1] - target[1]
+                lateral = ux * vy - uy * vx
+                yaw_error = norm_angle(axis - robot[2])
+                omega = self.reverse_kp_yaw * yaw_error + self.reverse_kp_lat * lateral
+                omega = max(-self.max_rotate_speed,
+                            min(self.max_rotate_speed, omega))
+                self.twist_ang = omega
+            else:
+                self.twist_ang = 0.0
             if distance > self.last_distance:
                 self.distance_increase_count += 1
             self.last_distance = distance
