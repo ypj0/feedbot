@@ -869,7 +869,12 @@ class NavNode(Node):
         goal.pose.header.frame_id = 'map'
         goal.pose.pose.position.x = pre[0]
         goal.pose.pose.position.y = pre[1]
-        yaw_goal = pre[2]
+        # 预对接点只要求位置到位；朝向交给 charge_dock 的 approach 控制。
+        # 若这里仍要求 pre_dock 的精确 yaw，DWB 会在桩前原地反复旋转抽搐。
+        pose = self.state.pose or {}
+        yaw_goal = pose.get('yaw', pre[2])
+        if yaw_goal is None:
+            yaw_goal = pre[2]
         goal.pose.pose.orientation.z = math.sin(yaw_goal/2)
         goal.pose.pose.orientation.w = math.cos(yaw_goal/2)
         self.state.set('status', 'docking_nav')
