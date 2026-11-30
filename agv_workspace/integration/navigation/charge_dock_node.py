@@ -352,12 +352,38 @@ class ChargeDockNode(Node):
                 resp.message = '未检测到充电状态，请确认已上桩并充电'
                 return resp
             self.docked_pose = [self.robot[0], self.robot[1], self.robot[2]]
+            self.persist_docked_pose()
             resp.success = True
             resp.message = json.dumps(
                 {'docked_pose': {'x': self.docked_pose[0], 'y': self.docked_pose[1],
                                  'yaw': self.docked_pose[2]}}, ensure_ascii=False)
             self.get_logger().info('docked pose calibrated: %s' % resp.message)
             return resp
+
+    def persist_docked_pose(self):
+        """把当前初始点写回当前地图的 charge_dock_config.json。"""
+        if self.docked_pose is None:
+            return
+        path = self.dock_config_path()
+        try:
+            cfg = {}
+            try:
+                with open(path, 'r', encoding='utf-8') as f:
+                    cfg = json.load(f)
+            except Exception:
+                cfg = {}
+            cfg['docked_pose'] = {
+                'x': self.docked_pose[0],
+                'y': self.docked_pose[1],
+                'yaw': self.docked_pose[2],
+            }
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(cfg, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception as error:
+            self.get_logger().error('persist docked pose failed: %s' % error)
 
     def reload_cb(self, req, resp):
         # 标定通过 set_parameters 设置 dock_x/y/yaw；优先参数，其次配置文件
@@ -447,6 +473,15 @@ class ChargeDockNode(Node):
                 self.charging = True
                 self.finished = True
                 self.active = False
+                # 用当前精确位姿（ICP 修正起点 + 里程计死推）闭环校正初始点，
+                # 避免一直沿用桩上 Cartographer 定位记录的漂移值。
+                robot = self.current_robot()
+                if robot is not None:
+                    self.docked_pose = [robot[0], robot[1], robot[2]]
+                    self.persist_docked_pose()
+                    self.get_logger().info(
+                        'docked pose refined from charging pose: %.3f %.3f %.2f'
+                        % tuple(self.docked_pose))
                 self.stop_motion()
                 self.get_logger().info('charging detected, docking finished')
                 return
