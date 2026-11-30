@@ -701,8 +701,10 @@ class NavNode(Node):
         changed = name != current
         if changed:
             self.mgr_request('POST', '/localize?' + urllib.parse.urlencode({'name': name}))
-            self.load_nav_map(name)
             self.state.set('mapping', False)
+        # map_server 在容器重启后会回到默认挂载的旧图，因此即使名字相同也
+        # 必须重新加载，确保 Nav2 地图与 Cartographer 定位坐标一致。
+        self.load_nav_map(name)
         result = self.load_static_map(name)
         if changed:
             self.auto_relocalize()
