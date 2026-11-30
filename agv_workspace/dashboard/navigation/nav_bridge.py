@@ -351,6 +351,16 @@ class NavNode(Node):
             time.sleep(0.02)
         return False
 
+    def _wait_navigator_active(self, timeout=10.0):
+        """等待 bt_navigator 真正进入 ACTIVE，避免 action server 已创建但未激活时被拒绝。"""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            state = self._lifecycle_get('bt_navigator')
+            if state == 3:
+                return True
+            time.sleep(0.2)
+        return False
+
     def lifecycle_watchdog(self):
         """自动恢复 Nav2 lifecycle：建图/切图或容器重启后节点可能变 inactive。"""
         state = self._lifecycle_get('bt_navigator')
@@ -867,6 +877,8 @@ class NavNode(Node):
         # 1) 导航到预对接点
         if not self.nav_client.wait_for_server(timeout_sec=5):
             raise RuntimeError('navigator not available')
+        if not self._wait_navigator_active():
+            raise RuntimeError('navigator is starting, please retry')
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
         goal.pose.header.frame_id = 'map'
