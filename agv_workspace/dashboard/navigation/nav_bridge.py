@@ -1046,6 +1046,9 @@ class NavNode(Node):
             self.docked_charge_since = None
 
     def preview(self, x, y, yaw_goal):
+        # 车在充电桩上贴墙时起点会被膨胀区覆盖，无法规划；先脱桩再预览。
+        if getattr(self, 'charge_status', 0) > 0:
+            raise RuntimeError('请先脱桩后再预览路径')
         if not self.path_client.wait_for_server(timeout_sec=5):
             raise RuntimeError('planner not available')
         goal = ComputePathToPose.Goal()
