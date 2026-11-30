@@ -136,7 +136,7 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 5.0
-        inflation_radius: 0.05   # 全局膨胀：只保留车身碰撞，不额外扩大障碍
+        inflation_radius: 0.28   # 全局膨胀：车身内切圆半径，只保留碰撞不额外扩大
       always_send_full_costmap: true
 
 local_costmap:
@@ -170,7 +170,7 @@ local_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 5.0
-        inflation_radius: 0.03   # 局部膨胀：只保留车身碰撞，窄通道可通行
+        inflation_radius: 0.28   # 局部膨胀：车身内切圆半径，只保留碰撞不额外扩大
 
 map_server:
   ros__parameters:
