@@ -700,9 +700,6 @@ class NavNode(Node):
                 current = ''
         changed = name != current
         if changed:
-            # 切图会重定位，必须在上桩充电状态完成，避免桩外猜测位姿。
-            if not (0 < getattr(self, 'charge_status', 0) < 5):
-                raise RuntimeError('切换地图必须在充电桩上完成，请先上桩充电')
             self.mgr_request('POST', '/localize?' + urllib.parse.urlencode({'name': name}))
             self.load_nav_map(name)
             self.state.set('mapping', False)
