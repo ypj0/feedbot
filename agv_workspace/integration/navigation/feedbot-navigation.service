@@ -1,0 +1,14 @@
+[Unit]
+Description=FeedBot Navigation (Cartographer localization + Nav2)
+After=feedbot-nav2-engine.service
+Wants=feedbot-nav2-engine.service
+
+[Service]
+Type=simple
+ExecStart=/opt/feedbot-navigation/start_dynamic.sh
+Restart=always
+RestartSec=3
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target
