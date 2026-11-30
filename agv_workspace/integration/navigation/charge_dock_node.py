@@ -473,6 +473,10 @@ class ChargeDockNode(Node):
                     self.approach_done = True
                     self.final_start_pose = robot
                     self.final_start_odom = list(self.odom) if self.odom is not None else None
+                    self.get_logger().info(
+                        'final start: pose=(%.3f,%.3f,%.2f) odom=(%s)' % (
+                            robot[0], robot[1], math.degrees(robot[2]),
+                            self.final_start_odom))
                     self.stop_motion()
                     self.get_logger().info('approach done, entering final')
             else:
@@ -631,6 +635,11 @@ class ChargeDockNode(Node):
             self.distance_increase_count = 0
             self.distance_baseline = distance
             rotate = abs(error) > self.abort_angle
+        self.get_logger().info(
+            'final tick: cur=(%.3f,%.3f,%.2f) target=(%.3f,%.3f,%.2f) '
+            'err=%.2f deg dist=%.3f rev=%s yaw_ok=%s' % (
+                r[0], r[1], math.degrees(r[2]), d[0], d[1], math.degrees(d[2]),
+                math.degrees(error), distance, not rotate, self.yaw_reached))
         self.final_slice(error, distance, reverse=not rotate)
         if self.chargedis_threshold <= distance:
             return True
