@@ -101,9 +101,12 @@ public:
     search_rotate_speed_ = declare_parameter("search_rotate_speed", 0.3);
     icp_rms_threshold_ = declare_parameter("icp_rms_threshold", 0.05);
     icp_inlier_ratio_ = declare_parameter("icp_inlier_ratio", 0.5);
-    reverse_kp_yaw_ = declare_parameter("reverse_kp_yaw", 1.2);
-    reverse_kp_lat_ = declare_parameter("reverse_kp_lat", 0.8);
+    reverse_kp_yaw_ = declare_parameter("reverse_kp_yaw", 1.5);
+    reverse_kp_lat_ = declare_parameter("reverse_kp_lat", 8.0);
     reverse_lateral_tolerance_ = declare_parameter("reverse_lateral_tolerance", 0.04);
+    final_slow_distance_ = declare_parameter("final_slow_distance", 0.25);
+    final_slow_speed_ = declare_parameter("final_slow_speed", -0.03);
+    reverse_max_omega_ = declare_parameter("reverse_max_omega", 0.5);
 
     config_path_ = get_parameter("config").as_string();
     abort_angle_ = get_parameter("abort_angle").as_double();
@@ -125,6 +128,9 @@ public:
     reverse_kp_yaw_ = get_parameter("reverse_kp_yaw").as_double();
     reverse_kp_lat_ = get_parameter("reverse_kp_lat").as_double();
     reverse_lateral_tolerance_ = get_parameter("reverse_lateral_tolerance").as_double();
+    final_slow_distance_ = get_parameter("final_slow_distance").as_double();
+    final_slow_speed_ = get_parameter("final_slow_speed").as_double();
+    reverse_max_omega_ = get_parameter("reverse_max_omega").as_double();
 
     cmd_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>(
       "/wheel/cmd_vel", rclcpp::SensorDataQoS());
@@ -683,11 +689,14 @@ private:
   {
     if (reverse) {
       yaw_reached_ = true;
-      twist_lin_ = std::max(twist_lin_ - 0.01, backward_speed_);
+      const double reverse_speed = distance < final_slow_distance_
+        ? std::max(backward_speed_, final_slow_speed_)
+        : backward_speed_;
+      twist_lin_ = std::max(twist_lin_ - 0.01, reverse_speed);
       double omega = 0.0;
       const auto [yaw_error, lateral] = dock_line_error(robot, target);
       omega = reverse_kp_yaw_ * yaw_error + reverse_kp_lat_ * lateral;
-      omega = std::max(-max_rotate_speed_, std::min(max_rotate_speed_, omega));
+      omega = std::max(-reverse_max_omega_, std::min(reverse_max_omega_, omega));
       twist_ang_ = omega;
       if (distance > last_distance_) {
         ++distance_increase_count_;
@@ -696,7 +705,7 @@ private:
     } else {
       twist_lin_ = 0.0;
       double omega = reverse_kp_yaw_ * error;
-      omega = std::max(-max_rotate_speed_, std::min(max_rotate_speed_, omega));
+      omega = std::max(-reverse_max_omega_, std::min(reverse_max_omega_, omega));
       twist_ang_ = omega;
     }
     publish_cmd(twist_lin_, twist_ang_);
@@ -825,9 +834,12 @@ private:
   double search_rotate_speed_{0.3};
   double icp_rms_threshold_{0.05};
   double icp_inlier_ratio_{0.5};
-  double reverse_kp_yaw_{1.2};
-  double reverse_kp_lat_{0.8};
+  double reverse_kp_yaw_{1.5};
+  double reverse_kp_lat_{8.0};
   double reverse_lateral_tolerance_{0.04};
+  double final_slow_distance_{0.25};
+  double final_slow_speed_{-0.03};
+  double reverse_max_omega_{0.5};
 
   bool dock_valid_{false};
   bool robot_valid_{false};
