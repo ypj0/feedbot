@@ -400,7 +400,9 @@ private:
     xy_reached_ = false;
     yaw_reached_ = false;
     notpermit_back_ = false;
-    approach_done_ = false;
+    // 回充启动后直接进入最终对齐+倒车闭环，不再执行原 approach 的后退拉开逻辑，
+    // 避免车辆在桩前原地后退。
+    approach_done_ = true;
     progress_count_ = 0;
     distance_baseline_ = 0.0;
     distance_increase_count_ = 0;
