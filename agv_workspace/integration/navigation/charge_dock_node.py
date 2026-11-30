@@ -532,11 +532,12 @@ class ChargeDockNode(Node):
                 norm_angle(self.robot[2] + dyaw)]
 
     def current_robot(self):
-        """接近段用 Cartographer+ICP 修正；最终入桩段改用里程计死推。"""
-        if self.approach_done and self.final_start_pose is not None \
-                and self.final_start_odom is not None and self.odom is not None:
-            rel = relative_pose(self.final_start_odom, self.odom)
-            return compose_pose(self.final_start_pose, rel)
+        """始终使用 Cartographer + ICP 修正位姿。
+
+        原厂最终入桩使用 ICP 匹配出的 robot pose，而不是里程计死推；
+        里程计（EKF odom）的 yaw 与 map 系存在基准漂移，倒车时会越偏越大。
+        Cartographer 的 yaw 由激光匹配保持，配 ICP 修正后倒车方向更稳定。
+        """
         return self.corrected_robot()
 
     def docked_target(self):
