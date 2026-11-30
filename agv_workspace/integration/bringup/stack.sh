@@ -51,6 +51,10 @@ start_process lidar /ltr2/build/ltr2_ros2 --ros-args \
 # 雷达是 lifecycle 节点，启动后不会自动进入 active；后台等待节点就绪并激活，
 # 保证上电自启后 /scan 有数据，Navigation 无需再手动激活雷达。
 activate_lidar() {
+    # 容器内 /run 是 tmpfs，重启后 ownership permit 会丢失；雷达 configure
+    # 要求 permit 文件内容与 owner_token 一致，必须先重建再激活。
+    mkdir -p /run/feedbot-lidar
+    printf '%s' "$owner_token" > /run/feedbot-lidar/permit
     for _ in $(seq 1 60); do
         if ros2 lifecycle get /ltr2_driver >/dev/null 2>&1; then
             ros2 lifecycle set /ltr2_driver configure >/dev/null 2>&1 || true
