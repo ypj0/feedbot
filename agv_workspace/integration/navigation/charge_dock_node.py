@@ -677,8 +677,7 @@ class ChargeDockNode(Node):
         if not self.yaw_reached:
             self.distance_increase_count = 0
             self.distance_baseline = distance
-            if (abs(yaw_error) <= self.abort_angle and
-                    abs(lateral) <= self.reverse_lateral_tolerance):
+            if abs(yaw_error) <= self.abort_angle:
                 self.yaw_reached = True
         reverse = self.yaw_reached
         self.get_logger().info(
@@ -702,21 +701,25 @@ class ChargeDockNode(Node):
         return self.progress_count <= self.final_stall_ticks
 
     def final_slice(self, error, distance, reverse, robot=None, target=None):
-        omega = 0.0
-        if robot is not None and target is not None:
-            yaw_error, lateral = self._dock_line_error(robot, target)
-            omega = self.reverse_kp_yaw * yaw_error + self.reverse_kp_lat * lateral
-            omega = max(-self.max_rotate_speed,
-                        min(self.max_rotate_speed, omega))
         if reverse:
             self.yaw_reached = True
             self.twist_lin = max(self.twist_lin - 0.01, self.backward_speed)
+            omega = 0.0
+            if robot is not None and target is not None:
+                yaw_error, lateral = self._dock_line_error(robot, target)
+                omega = (self.reverse_kp_yaw * yaw_error +
+                         self.reverse_kp_lat * lateral)
+                omega = max(-self.max_rotate_speed,
+                            min(self.max_rotate_speed, omega))
             self.twist_ang = omega
             if distance > self.last_distance:
                 self.distance_increase_count += 1
             self.last_distance = distance
         else:
             self.twist_lin = 0.0
+            omega = self.reverse_kp_yaw * error
+            omega = max(-self.max_rotate_speed,
+                        min(self.max_rotate_speed, omega))
             self.twist_ang = omega
         self.publish_cmd(self.twist_lin, self.twist_ang)
 
