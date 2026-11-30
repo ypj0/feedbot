@@ -50,6 +50,7 @@ NAV2_LIFECYCLE_NODES = [
     'bt_navigator',
     'velocity_smoother',
 ]
+DOCK_PRE_XY_TOLERANCE = 0.20
 
 ERROR_TEXT = {
     200: '未知错误',
@@ -158,7 +159,9 @@ class NavNode(Node):
         self.relocalize_client = self.create_client(Trigger, '/relocalize')
         self.load_map_client = self.create_client(LoadMap, '/map_server/load_map')
         self.dock_nav_active = False
+        self.dock_pre = None
         self.dock_start_future = None
+        self.dock_status_future = None
         self.charge_status = 0
         self.power = None
         self.auto_charge = True
@@ -880,6 +883,7 @@ class NavNode(Node):
         self.state.set('status', 'docking_nav')
         self.state.set('goal', dict(x=pre[0], y=pre[1], yaw=yaw_goal))
         self.dock_nav_active = True
+        self.dock_pre = pre
         self.dock_nav_result_future = None
         self.dock_start_future = None
         self.dock_nav_future = self.nav_client.send_goal_async(goal)
@@ -892,6 +896,7 @@ class NavNode(Node):
             except Exception:
                 pass
         self.dock_nav_active = False
+        self.dock_pre = None
         self.dock_nav_result_future = None
         self.dock_start_future = None
         self.call_trigger(self.dock_cancel_client)
@@ -899,7 +904,8 @@ class NavNode(Node):
         return dict(ok=True)
 
     def dock_tick(self):
-        # 导航到预对接点完成后触发回充
+        # 导航到预对接点；到达位置后即可交给回充节点做朝向对齐，
+        # 不必等 Nav2 完成目标 yaw，避免 DWB 在桩前原地抽搐。
         if not self.dock_nav_active or not hasattr(self, 'dock_nav_future'):
             return
         if not self.dock_nav_future.done():
@@ -916,6 +922,19 @@ class NavNode(Node):
             self.state.set('status', 'aborted')
             self.state.set('nav_error', 'dock nav rejected')
             return
+        pre = getattr(self, 'dock_pre', None)
+        pose = self.state.pose
+        if (pre and pose and
+                math.hypot(pose['x'] - pre[0], pose['y'] - pre[1]) <
+                DOCK_PRE_XY_TOLERANCE):
+            try:
+                handle.cancel_goal_async()
+            except Exception:
+                pass
+            self.dock_nav_active = False
+            self.dock_nav_result_future = None
+            self._trigger_dock_service()
+            return
         rf = getattr(self, 'dock_nav_result_future', None)
         if rf is None:
             self.dock_nav_result_future = handle.get_result_async()
@@ -930,9 +949,15 @@ class NavNode(Node):
             self.state.set('status', 'aborted')
             self.state.set('nav_error', 'dock nav failed: %s' % err_text(r))
             return
-        # 异步触发回充节点（timer 回调内不能阻塞等待 service）
-        if not hasattr(self, 'dock_start_future') or self.dock_start_future is None:
+        self._trigger_dock_service()
+
+    def _trigger_dock_service(self):
+        """异步触发 /charge_dock/start；结果由 dock_start_poll 统一处理。"""
+        if self.dock_start_future is None:
             self.dock_start_future = self.dock_start_client.call_async(Trigger.Request())
+
+    def dock_start_poll(self):
+        if self.dock_start_future is None:
             return
         if not self.dock_start_future.done():
             return
@@ -990,13 +1015,26 @@ class NavNode(Node):
 
     def dock_status_tick(self):
         if self.state.status != 'docking':
+            self.dock_status_future = None
             return
         now = time.time()
-        if now - self.dock_status_at < 1.0:
+        if self.dock_status_future is None:
+            if now - self.dock_status_at < 1.0:
+                return
+            self.dock_status_at = now
+            if not self.dock_get_client.wait_for_service(timeout_sec=0.2):
+                return
+            self.dock_status_future = self.dock_get_client.call_async(Trigger.Request())
             return
-        self.dock_status_at = now
+        if not self.dock_status_future.done():
+            return
+        future = self.dock_status_future
+        self.dock_status_future = None
         try:
-            info = self.dock_get()
+            result = future.result()
+            if not result.success:
+                return
+            info = json.loads(result.message)
         except Exception:
             return
         if info.get('charging'):
@@ -1005,6 +1043,9 @@ class NavNode(Node):
         elif info.get('failed'):
             self.state.set('status', 'aborted')
             self.state.set('nav_error', '回充失败: %s' % info.get('failure_reason', ''))
+        elif not info.get('active') and not info.get('undocking'):
+            self.state.set('status', 'aborted')
+            self.state.set('nav_error', info.get('failure_reason') or '回充结束但未检测到充电')
 
     def charge_status_tick(self):
         """以 MCU 充电状态为准刷新 UI 状态（重启后也能正确显示充电中）。"""
@@ -1136,6 +1177,7 @@ class NavNode(Node):
             pass
         self.tick_nav()
         self.dock_tick()
+        self.dock_start_poll()
         self.charge_status_tick()
         self.dock_status_tick()
         self.auto_charge_tick()

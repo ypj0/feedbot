@@ -71,6 +71,7 @@ class ChargeDockNode(Node):
         self.declare_parameter('icp_inlier_ratio', 0.5)
         self.declare_parameter('reverse_kp_yaw', 1.2)
         self.declare_parameter('reverse_kp_lat', 0.8)
+        self.declare_parameter('reverse_lateral_tolerance', 0.04)
 
         self.cfg_path = self.get_parameter('config').value
         self.abort_angle = self.get_parameter('abort_angle').value
@@ -92,6 +93,8 @@ class ChargeDockNode(Node):
         self.icp_inlier_ratio = self.get_parameter('icp_inlier_ratio').value
         self.reverse_kp_yaw = self.get_parameter('reverse_kp_yaw').value
         self.reverse_kp_lat = self.get_parameter('reverse_kp_lat').value
+        self.reverse_lateral_tolerance = self.get_parameter(
+            'reverse_lateral_tolerance').value
 
         self.dock = None          # [x, y, yaw]
         self.pre_dock = None      # [x, y, yaw]
@@ -667,24 +670,28 @@ class ChargeDockNode(Node):
 
     def final_step(self, r, d):
         """原厂 recovered_final_planar。返回 True=进行中, False=完成(进度停止)。"""
-        error = norm_angle(d[2] + 3.1415926 - r[2])
+        yaw_error, lateral = self._dock_line_error(r, d)
         dx = d[0] - r[0]
         dy = d[1] - r[1]
         distance = math.hypot(dx, dy)
-        rotate = False
         if not self.yaw_reached:
             self.distance_increase_count = 0
             self.distance_baseline = distance
-            rotate = abs(error) > self.abort_angle
+            if (abs(yaw_error) <= self.abort_angle and
+                    abs(lateral) <= self.reverse_lateral_tolerance):
+                self.yaw_reached = True
+        reverse = self.yaw_reached
         self.get_logger().info(
             'final tick: cur=(%.3f,%.3f,%.2f) target=(%.3f,%.3f,%.2f) '
-            'err=%.2f deg dist=%.3f rev=%s yaw_ok=%s' % (
+            'err=%.2f deg lat=%.3f dist=%.3f rev=%s yaw_ok=%s' % (
                 r[0], r[1], math.degrees(r[2]), d[0], d[1], math.degrees(d[2]),
-                math.degrees(error), distance, not rotate, self.yaw_reached))
-        self.final_slice(error, distance, reverse=not rotate, robot=r, target=d)
+                math.degrees(yaw_error), lateral, distance, reverse,
+                self.yaw_reached))
+        self.final_slice(yaw_error, distance, reverse=reverse,
+                         robot=r, target=d)
         if self.chargedis_threshold <= distance:
             return True
-        if not self.yaw_reached:
+        if not reverse:
             # 掉头对准阶段不检测入桩进度（原地旋转距离本就不变）
             return True
         if abs(self.distance_baseline - distance) >= 0.025:
@@ -695,38 +702,32 @@ class ChargeDockNode(Node):
         return self.progress_count <= self.final_stall_ticks
 
     def final_slice(self, error, distance, reverse, robot=None, target=None):
+        omega = 0.0
+        if robot is not None and target is not None:
+            yaw_error, lateral = self._dock_line_error(robot, target)
+            omega = self.reverse_kp_yaw * yaw_error + self.reverse_kp_lat * lateral
+            omega = max(-self.max_rotate_speed,
+                        min(self.max_rotate_speed, omega))
         if reverse:
             self.yaw_reached = True
             self.twist_lin = max(self.twist_lin - 0.01, self.backward_speed)
-            # 倒车阶段闭环：让底盘始终保持在“充电点所在直线”上。
-            # 轴方向取 target.yaw + pi，即倒车时车体应保持的朝向。
-            if robot is not None and target is not None:
-                axis = norm_angle(target[2] + math.pi)
-                ux, uy = math.cos(axis), math.sin(axis)
-                vx, vy = robot[0] - target[0], robot[1] - target[1]
-                lateral = ux * vy - uy * vx
-                yaw_error = norm_angle(axis - robot[2])
-                omega = self.reverse_kp_yaw * yaw_error + self.reverse_kp_lat * lateral
-                omega = max(-self.max_rotate_speed,
-                            min(self.max_rotate_speed, omega))
-                self.twist_ang = omega
-            else:
-                self.twist_ang = 0.0
+            self.twist_ang = omega
             if distance > self.last_distance:
                 self.distance_increase_count += 1
             self.last_distance = distance
         else:
             self.twist_lin = 0.0
-            a = abs(error)
-            w = abs(self.twist_ang)
-            if a > self.max_rotate_speed:
-                w = min(w + 0.06, self.max_rotate_speed)
-            else:
-                target = 0.6 if a > 0.5 else 0.05
-                step = 0.06 if a > 0.5 else 0.04
-                w = max(w - step, target) if w > target else min(w + step, target)
-            self.twist_ang = (-1.0 if error < 0 else 1.0) * w
+            self.twist_ang = omega
         self.publish_cmd(self.twist_lin, self.twist_ang)
+
+    def _dock_line_error(self, robot, target):
+        """倒车直线误差：轴方向为 target.yaw + pi，即倒车时车体朝向。"""
+        axis = norm_angle(target[2] + math.pi)
+        ux, uy = math.cos(axis), math.sin(axis)
+        vx, vy = robot[0] - target[0], robot[1] - target[1]
+        lateral = ux * vy - uy * vx
+        yaw_error = norm_angle(axis - robot[2])
+        return yaw_error, lateral
 
 
 def main():
