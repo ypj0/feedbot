@@ -86,7 +86,7 @@ def generate_launch_description():
             output="screen",
         ),
         ExecuteProcess(
-            cmd=["python3", "-B", str(Path(__file__).parent / "charge_dock_node.py")],
+            cmd=["/navcfg/charge_dock_node_cpp"],
             output="screen",
         ),
         Node(
