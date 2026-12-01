@@ -934,19 +934,6 @@ class NavNode(Node):
             self.state.set('status', 'aborted')
             self.state.set('nav_error', 'dock nav rejected')
             return
-        pre = getattr(self, 'dock_pre', None)
-        pose = self.state.pose
-        if (pre and pose and
-                math.hypot(pose['x'] - pre[0], pose['y'] - pre[1]) <
-                DOCK_PRE_XY_TOLERANCE):
-            try:
-                handle.cancel_goal_async()
-            except Exception:
-                pass
-            self.dock_nav_active = False
-            self.dock_nav_result_future = None
-            self._trigger_dock_service()
-            return
         rf = getattr(self, 'dock_nav_result_future', None)
         if rf is None:
             self.dock_nav_result_future = handle.get_result_async()

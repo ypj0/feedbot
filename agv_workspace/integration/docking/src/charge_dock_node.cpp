@@ -652,6 +652,9 @@ private:
   {
     const auto [yaw_error, lateral] = dock_line_error(r, d);
     const double distance = std::hypot(d[0] - r[0], d[1] - r[1]);
+    if (yaw_reached_ && std::abs(yaw_error) > 0.6) {
+      yaw_reached_ = false;
+    }
     if (!yaw_reached_) {
       distance_increase_count_ = 0;
       distance_baseline_ = distance;
