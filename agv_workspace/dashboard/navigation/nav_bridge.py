@@ -368,12 +368,21 @@ class NavNode(Node):
             return
         self.get_logger().warn(
             'lifecycle watchdog: bt_navigator state=%s, recovering Nav2' % state)
+        self.recover_nav2()
+
+    def recover_nav2(self):
+        """按依赖顺序把未激活的 Nav2 节点配置并激活。"""
         for node_name in NAV2_LIFECYCLE_NODES:
             node_state = self._lifecycle_get(node_name)
             if node_state is None or node_state == 3:
                 continue
-            self._lifecycle_change(node_name, 1)  # TRANSITION_CONFIGURE
-            self._lifecycle_change(node_name, 3)  # TRANSITION_ACTIVATE
+            if node_state == 1:
+                self._lifecycle_change(node_name, 1)  # TRANSITION_CONFIGURE
+                node_state = self._lifecycle_get(node_name)
+            if node_state == 2:
+                self._lifecycle_change(node_name, 3)  # TRANSITION_ACTIVATE
+            self.get_logger().info(
+                'nav2 recovery: %s state=%s' % (node_name, node_state))
             time.sleep(0.2)
 
     def auto_init_map(self):
@@ -409,6 +418,14 @@ class NavNode(Node):
             except Exception as error:
                 self.get_logger().warn('auto init load_static_map: %s' % error)
             self.auto_relocalize()
+            for _ in range(40):
+                try:
+                    self.tf_buffer.lookup_transform(
+                        'map', 'base_link', rclpy.time.Time())
+                    self.recover_nav2()
+                    break
+                except Exception:
+                    time.sleep(1.0)
         threading.Thread(target=_run, daemon=True).start()
 
     def navpoints_file(self):
