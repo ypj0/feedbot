@@ -55,16 +55,24 @@ activate_lidar() {
     # 要求 permit 文件内容与 owner_token 一致，必须先重建再激活。
     mkdir -p /run/feedbot-lidar
     printf '%s' "$owner_token" > /run/feedbot-lidar/permit
-    for _ in $(seq 1 60); do
-        if ros2 lifecycle get /ltr2_driver >/dev/null 2>&1; then
-            ros2 lifecycle set /ltr2_driver configure >/dev/null 2>&1 || true
-            ros2 lifecycle set /ltr2_driver activate >/dev/null 2>&1 || true
-            echo "ltr2_driver activated" >&2
-            return 0
-        fi
+    last_state=unknown
+    for _ in $(seq 1 120); do
+        last_state=$(timeout 5 ros2 lifecycle get /ltr2_driver 2>/dev/null | awk '{print $1}')
+        case "$last_state" in
+            active)
+                echo "ltr2_driver active" >&2
+                return 0
+                ;;
+            unconfigured)
+                timeout 15 ros2 lifecycle set /ltr2_driver configure >/dev/null 2>&1 || true
+                ;;
+            inactive)
+                timeout 15 ros2 lifecycle set /ltr2_driver activate >/dev/null 2>&1 || true
+                ;;
+        esac
         sleep 1
     done
-    echo "ltr2_driver activation timed out" >&2
+    echo "ltr2_driver activation timed out (last state: $last_state)" >&2
     return 1
 }
 activate_lidar &
