@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep FeedBot LTR2 lidar lifecycle active
+After=feedbot-nav2-engine.service
+Wants=feedbot-nav2-engine.service
+
+[Service]
+Type=simple
+ExecStart=/opt/feedbot-navigation/ensure_lidar_active.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
