@@ -1075,6 +1075,14 @@ class NavNode(Node):
             self.auto_charge_triggered = False
             self.state.set('nav_error', 'auto charge failed: %s' % e)
 
+    def _route_auto_dock(self):
+        """路线结束后的自动回充：在独立线程调用服务，避免阻塞 ROS 执行器。"""
+        try:
+            self.dock_start()
+        except Exception as error:
+            self.state.set('status', 'aborted')
+            self.state.set('nav_error', '自动回充启动失败: %s' % error)
+
     def dock_status_tick(self):
         if self.state.status != 'docking':
             self.dock_status_future = None
@@ -1242,15 +1250,11 @@ class NavNode(Node):
         if self.route_pause_until is not None and time.time() >= self.route_pause_until:
             self.route_pause_until = None
             if self.route_active:
-                self.route_step()
+                # 在独立线程发下一个点：go() 可能先执行脱桩，避免阻塞执行器。
+                threading.Thread(target=self.route_step, daemon=True).start()
             elif self.route_finish_dock:
                 self.route_finish_dock = False
-                try:
-                    self.dock_start()
-                    self.state.set('status', 'docking_nav')
-                except Exception as error:
-                    self.state.set('status', 'aborted')
-                    self.state.set('nav_error', '自动回充启动失败: %s' % error)
+                threading.Thread(target=self._route_auto_dock, daemon=True).start()
         self.dock_tick()
         self.dock_start_poll()
         self.charge_status_tick()
