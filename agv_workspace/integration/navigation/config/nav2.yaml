@@ -80,8 +80,8 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.20
-      yaw_goal_tolerance: 0.60
+      xy_goal_tolerance: 0.40
+      yaw_goal_tolerance: 0.80
 
 planner_server:
   ros__parameters:
