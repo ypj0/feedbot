@@ -52,7 +52,7 @@ NAV2_LIFECYCLE_NODES = [
     'velocity_smoother',
 ]
 DOCK_PRE_XY_TOLERANCE = 0.20
-ROUTE_FEED_PAUSE = 11.0  # 每个导航点停车投料 10s，再加 1s 余量
+ROUTE_FEED_PAUSE = 18.0  # 投料 10s + 云台走完当前摆动并回中（最长约 6s）+ 余量
 
 def normalize_map_name(name):
     """保留中文等 Unicode 字符，只把路径分隔符、空白等非法字符替换为下划线。"""
@@ -544,7 +544,7 @@ class NavNode(Node):
             self.state.set('status', 'aborted')
             self.state.set('nav_error', '路线执行中断: %s' % error)
 
-    def _mark_nav_done(self):
+    def _mark_nav_done(self, status='succeeded'):
         """到达一个导航点后发布一次完成事件（用于触发投料联动）。"""
         goal = getattr(self.state, 'goal', None)
         pose = getattr(self.state, 'pose', None)
@@ -559,7 +559,7 @@ class NavNode(Node):
                 self.get_logger().warn(
                     '导航结束但位姿距目标 %.2f m（按 Nav2 结果继续）' % dist)
         self.state.set('nav_done_at', time.time())
-        self.state.set('status', 'succeeded')
+        self.state.set('status', status)
         return True
 
     def route_cancel(self):
@@ -1298,15 +1298,17 @@ class NavNode(Node):
                 self.nav_future = None
                 self.result_future = None
                 # 每个导航点到达后先停车投料，再继续下一点。
-                self._mark_nav_done()
+                self._mark_nav_done('feeding')
                 self.route_pause_until = time.time() + ROUTE_FEED_PAUSE
                 return
-            self._mark_nav_done()
             if self.route_active:
                 # 路线最后一点：投料结束后自动回充。
+                self._mark_nav_done('feeding')
                 self.route_active = False
                 self.route_points = []
                 self.route_pause_until = time.time() + ROUTE_FEED_PAUSE
+            else:
+                self._mark_nav_done()
         else:
             self.route_active = False
             self.route_points = []

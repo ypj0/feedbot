@@ -442,11 +442,12 @@ async function poll(){
     $('connDot').classList.add('on');$('connText').textContent='已连接';
     renderStatus();
     const st=current.status||'idle';
-    $('statusBadge').textContent=st;
-    $('statusBadge').className='badge '+((st==='succeeded'||st==='charging')?'suc':(st==='navigating'?'nav':(st==='aborted'?'err':'')));
+    $('statusBadge').textContent=st==='feeding'?'投料中':st;
+    $('statusBadge').className='badge '+((st==='succeeded'||st==='charging')?'suc':((st==='navigating'||st==='feeding')?'nav':(st==='aborted'?'err':'')));
     if(current.nav_error&&current.nav_error!==lastNavError){$('action').textContent=current.nav_error;}
     else if(!current.nav_error&&st!==lastStatus){
       if(st==='succeeded'){$('action').textContent='导航成功';}
+      else if(st==='feeding'){$('action').textContent='投料中，完成后继续';}
       else if(st==='charging'){$('action').textContent='回充成功，充电中';}
     }
     lastStatus=st;lastNavError=current.nav_error||null;
