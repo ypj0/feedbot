@@ -23,6 +23,7 @@ from pathlib import Path
 import rclpy
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TwistStamped
 from nav2_msgs.action import NavigateToPose, ComputePathToPose
+from action_msgs.msg import GoalStatus
 from std_srvs.srv import Trigger
 from nav2_msgs.srv import LoadMap
 from lifecycle_msgs.srv import ChangeState, GetState
@@ -1007,9 +1008,11 @@ class NavNode(Node):
         r = result.result if hasattr(result, 'result') else result
         self.dock_nav_active = False
         self.dock_nav_result_future = None
-        if r.error_code != 0:
+        state = getattr(result, 'status', GoalStatus.STATUS_SUCCEEDED)
+        if state != GoalStatus.STATUS_SUCCEEDED or r.error_code != 0:
             self.state.set('status', 'aborted')
-            self.state.set('nav_error', 'dock nav failed: %s' % err_text(r))
+            reason = err_text(r) if r.error_code else '前往充电点的导航被中止'
+            self.state.set('nav_error', 'dock nav failed: %s' % reason)
             return
         self._trigger_dock_service()
 
@@ -1288,7 +1291,8 @@ class NavNode(Node):
             return
         result = result_future.result()
         r = result.result if hasattr(result, 'result') else result
-        if r.error_code == 0:
+        state = getattr(result, 'status', GoalStatus.STATUS_SUCCEEDED)
+        if state == GoalStatus.STATUS_SUCCEEDED and r.error_code == 0:
             self.state.set('nav_error', None)
             if self.route_active and self.route_index < len(self.route_points):
                 self.nav_future = None
@@ -1309,7 +1313,8 @@ class NavNode(Node):
             self.route_pause_until = None
             self.route_finish_dock = False
             self.state.set('status', 'aborted')
-            self.state.set('nav_error', err_text(r))
+            reason = err_text(r) if r.error_code else '导航目标被中止'
+            self.state.set('nav_error', reason)
         self.nav_future = None
         self.result_future = None
 
