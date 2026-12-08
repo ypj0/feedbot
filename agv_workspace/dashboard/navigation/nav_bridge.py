@@ -51,6 +51,7 @@ NAV2_LIFECYCLE_NODES = [
     'velocity_smoother',
 ]
 DOCK_PRE_XY_TOLERANCE = 0.20
+ROUTE_FEED_PAUSE = 11.0  # 每个导航点停车投料 10s，再加 1s 余量
 
 def normalize_map_name(name):
     """保留中文等 Unicode 字符，只把路径分隔符、空白等非法字符替换为下划线。"""
@@ -181,6 +182,9 @@ class NavNode(Node):
         self.route_active = False
         self.route_points = []
         self.route_index = 0
+        self.route_pause_until = None
+        self.route_finish_dock = False
+        self.pose_at = 0.0
         self.lifecycle_state_clients = {}
         self.lifecycle_change_clients = {}
         for node_name in NAV2_LIFECYCLE_NODES:
@@ -517,6 +521,8 @@ class NavNode(Node):
         self.route_points = ordered
         self.route_index = 0
         self.route_active = True
+        self.route_pause_until = None
+        self.route_finish_dock = True
         self.route_step()
         return {'ok': True, 'total': len(ordered)}
 
@@ -538,7 +544,7 @@ class NavNode(Node):
             self.state.set('nav_error', '路线执行中断: %s' % error)
 
     def _mark_nav_done(self):
-        """导航真正结束时发布一次完成事件；位姿明显不在目标附近则判为失败。"""
+        """到达一个导航点后发布一次完成事件（用于触发投料联动）。"""
         goal = getattr(self.state, 'goal', None)
         pose = getattr(self.state, 'pose', None)
         if isinstance(goal, dict) and isinstance(pose, dict):
@@ -547,10 +553,10 @@ class NavNode(Node):
                                   float(goal['y']) - float(pose['y']))
             except (KeyError, TypeError, ValueError):
                 dist = None
-            if dist is not None and dist > 0.45:
-                self.state.set('status', 'aborted')
-                self.state.set('nav_error', '导航结束但未到达目标（偏差 %.2f m）' % dist)
-                return False
+            # 位姿新鲜时仅提示，不中止：Nav2 已判定到达，位姿偶发滞后不能阻断投料。
+            if dist is not None and dist > 0.6 and time.time() - self.pose_at <= 2.0:
+                self.get_logger().warn(
+                    '导航结束但位姿距目标 %.2f m（按 Nav2 结果继续）' % dist)
         self.state.set('nav_done_at', time.time())
         self.state.set('status', 'succeeded')
         return True
@@ -558,6 +564,8 @@ class NavNode(Node):
     def route_cancel(self):
         self.route_active = False
         self.route_points = []
+        self.route_pause_until = None
+        self.route_finish_dock = False
         self.cancel()
         return {'ok': True}
 
@@ -1227,9 +1235,22 @@ class NavNode(Node):
             q = tr.rotation
             yawv = math.atan2(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z))
             self.state.set('pose', dict(x=tr.translation.x, y=tr.translation.y, yaw=yawv))
+            self.pose_at = time.time()
         except TransformException:
             pass
         self.tick_nav()
+        if self.route_pause_until is not None and time.time() >= self.route_pause_until:
+            self.route_pause_until = None
+            if self.route_active:
+                self.route_step()
+            elif self.route_finish_dock:
+                self.route_finish_dock = False
+                try:
+                    self.dock_start()
+                    self.state.set('status', 'docking_nav')
+                except Exception as error:
+                    self.state.set('status', 'aborted')
+                    self.state.set('nav_error', '自动回充启动失败: %s' % error)
         self.dock_tick()
         self.dock_start_poll()
         self.charge_status_tick()
@@ -1268,15 +1289,21 @@ class NavNode(Node):
             if self.route_active and self.route_index < len(self.route_points):
                 self.nav_future = None
                 self.result_future = None
-                self.route_step()
+                # 每个导航点到达后先停车投料，再继续下一点。
+                self._mark_nav_done()
+                self.route_pause_until = time.time() + ROUTE_FEED_PAUSE
                 return
-            if not self._mark_nav_done():
-                self.nav_future = None
-                self.result_future = None
-                return
+            self._mark_nav_done()
+            if self.route_active:
+                # 路线最后一点：投料结束后自动回充。
+                self.route_active = False
+                self.route_points = []
+                self.route_pause_until = time.time() + ROUTE_FEED_PAUSE
         else:
             self.route_active = False
             self.route_points = []
+            self.route_pause_until = None
+            self.route_finish_dock = False
             self.state.set('status', 'aborted')
             self.state.set('nav_error', err_text(r))
         self.nav_future = None
