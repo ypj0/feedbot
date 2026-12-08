@@ -860,6 +860,13 @@ class NavNode(Node):
         except Exception:
             cfg = {}
         cfg['docked_pose'] = info['docked_pose']
+        # 以实际上桩位姿作为最终倒车目标：倒车轴 = dock.yaw + pi = docked_pose.yaw，
+        # 终点直接取初始点位置，消除充电点与真实接触位姿之间的横向/角度偏差。
+        docked = info['docked_pose']
+        axis = float(docked['yaw']) + math.pi
+        axis = (axis + math.pi) % (2.0 * math.pi) - math.pi
+        target = {'x': float(docked['x']), 'y': float(docked['y']), 'yaw': axis}
+        cfg['dock'] = target
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
@@ -869,7 +876,8 @@ class NavNode(Node):
             self.call_trigger(self.dock_reload_client, timeout=5.0,
                               service_name='dock reload')
         self.state.set('docked_pose', info['docked_pose'])
-        return {'docked_pose': info['docked_pose']}
+        self.state.set('dock', target)
+        return {'docked_pose': info['docked_pose'], 'dock': target}
 
     def dock_undock(self):
         # 触发脱桩，并等待 charge 恢复 0 且脱桩状态机真正结束。
