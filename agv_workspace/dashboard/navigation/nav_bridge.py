@@ -52,7 +52,7 @@ NAV2_LIFECYCLE_NODES = [
     'velocity_smoother',
 ]
 DOCK_PRE_XY_TOLERANCE = 0.20
-ROUTE_FEED_PAUSE = 18.0  # 投料 10s + 云台走完当前摆动并回中（最长约 6s）+ 余量
+ROUTE_FEED_PAUSE = 25.0  # 投料 10s + 云台走完当前摆动并回中 + 服务排队余量
 
 def normalize_map_name(name):
     """保留中文等 Unicode 字符，只把路径分隔符、空白等非法字符替换为下划线。"""
@@ -1329,7 +1329,7 @@ class NavNode(Node):
                     hx, hy, t0 = self.record_hold_pose
                     if math.hypot(x - hx, y - hy) > 0.06:
                         self.record_hold_pose = (x, y, now)
-                    elif now - t0 >= 3.0 and self.record_armed:
+                    elif now - t0 >= 5.0 and self.record_armed:
                         self.record_points.append({'x': round(x, 4), 'y': round(y, 4),
                                                    'yaw': round(yawv, 4)})
                         self.record_armed = False
