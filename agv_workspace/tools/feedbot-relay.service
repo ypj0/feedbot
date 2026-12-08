@@ -1,0 +1,14 @@
+[Unit]
+Description=Feedbot RK3588 to NUC port relay (web, rosbridge, ssh)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /opt/feedbot-relay/feedbot_relay.py
+Restart=always
+RestartSec=3
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target
