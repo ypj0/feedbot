@@ -99,6 +99,7 @@ class State:
         self.diag = None
         self.scan = None
         self.status = 'idle'  # idle / previewing / navigating / succeeded / aborted / cancelled / docking_nav / docking
+        self.nav_done_at = None
         self.dock = None
         self.pre_dock = None
         self.docked_pose = None
@@ -129,6 +130,7 @@ class State:
             return dict(map=self.map, raw_map=self.raw_map, airwall=self.airwall,
                         pose=self.pose, plan=self.plan, local_plan=self.local_plan,
                         goal=self.goal, status=self.status, nav_error=self.nav_error,
+                        nav_done_at=self.nav_done_at,
                         dock=self.dock, pre_dock=self.pre_dock,
                         docked_pose=self.docked_pose,
                         diag=self.diag, scan=self.scan, footprint=FOOTPRINT,
@@ -522,12 +524,36 @@ class NavNode(Node):
         if not self.route_active or self.route_index >= len(self.route_points):
             self.route_active = False
             self.route_points = []
-            self.state.set('status', 'succeeded')
+            self._mark_nav_done()
             self.state.set('goal', None)
             return
         point = self.route_points[self.route_index]
         self.route_index += 1
-        self.go(point['x'], point['y'], point.get('yaw', 0.0))
+        try:
+            self.go(point['x'], point['y'], point.get('yaw', 0.0))
+        except Exception as error:
+            self.route_active = False
+            self.route_points = []
+            self.state.set('status', 'aborted')
+            self.state.set('nav_error', '路线执行中断: %s' % error)
+
+    def _mark_nav_done(self):
+        """导航真正结束时发布一次完成事件；位姿明显不在目标附近则判为失败。"""
+        goal = getattr(self.state, 'goal', None)
+        pose = getattr(self.state, 'pose', None)
+        if isinstance(goal, dict) and isinstance(pose, dict):
+            try:
+                dist = math.hypot(float(goal['x']) - float(pose['x']),
+                                  float(goal['y']) - float(pose['y']))
+            except (KeyError, TypeError, ValueError):
+                dist = None
+            if dist is not None and dist > 0.45:
+                self.state.set('status', 'aborted')
+                self.state.set('nav_error', '导航结束但未到达目标（偏差 %.2f m）' % dist)
+                return False
+        self.state.set('nav_done_at', time.time())
+        self.state.set('status', 'succeeded')
+        return True
 
     def route_cancel(self):
         self.route_active = False
@@ -916,12 +942,9 @@ class NavNode(Node):
         goal.pose.header.frame_id = 'map'
         goal.pose.pose.position.x = pre[0]
         goal.pose.pose.position.y = pre[1]
-        # 预对接点只要求位置到位；朝向交给 charge_dock 的 approach 控制。
-        # 若这里仍要求 pre_dock 的精确 yaw，DWB 会在桩前原地反复旋转抽搐。
-        pose = self.state.pose or {}
-        yaw_goal = pose.get('yaw', pre[2])
-        if yaw_goal is None:
-            yaw_goal = pre[2]
+        # 先导航到桩前充电点并面向充电桩，到达后由回充节点原地掉头
+        # （背对初始点），再闭环绕线倒车入桩。
+        yaw_goal = pre[2]
         goal.pose.pose.orientation.z = math.sin(yaw_goal/2)
         goal.pose.pose.orientation.w = math.cos(yaw_goal/2)
         self.state.set('status', 'docking_nav')
@@ -1247,7 +1270,10 @@ class NavNode(Node):
                 self.result_future = None
                 self.route_step()
                 return
-            self.state.set('status', 'succeeded')
+            if not self._mark_nav_done():
+                self.nav_future = None
+                self.result_future = None
+                return
         else:
             self.route_active = False
             self.route_points = []
