@@ -52,6 +52,13 @@ NAV2_LIFECYCLE_NODES = [
 ]
 DOCK_PRE_XY_TOLERANCE = 0.20
 
+def normalize_map_name(name):
+    """保留中文等 Unicode 字符，只把路径分隔符、空白等非法字符替换为下划线。"""
+    value = re.sub(r'[^\w.-]+', '_', (name or '').strip(), flags=re.UNICODE)
+    if not value or value in ('.', '..'):
+        return ''
+    return value
+
 ERROR_TEXT = {
     200: '未知错误',
     201: '规划器无效',
@@ -592,7 +599,7 @@ class NavNode(Node):
         return {'ok': True, 'mapping': True}
 
     def mapping_save(self, name=None):
-        name = re.sub(r'[^A-Za-z0-9._-]+', '_', (name or '').strip())
+        name = normalize_map_name(name)
         if not name:
             name = datetime.datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')
         # 保存前守卫：充电点必须已完成设置，初始点必须已通过上桩自动建立。
@@ -654,7 +661,7 @@ class NavNode(Node):
             raise RuntimeError('map_server load_map failed: code %d' % result_code)
 
     def load_static_map(self, name):
-        name = re.sub(r'[^A-Za-z0-9._-]+', '_', (name or '').strip())
+        name = normalize_map_name(name)
         map_dir = os.path.join(MAPS_ROOT, name)
         yaml_path = os.path.join(map_dir, 'feedbot.yaml')
         if not name or not os.path.exists(yaml_path):
@@ -741,7 +748,7 @@ class NavNode(Node):
         return result
 
     def maps_delete(self, name):
-        name = re.sub(r'[^A-Za-z0-9._-]+', '_', (name or '').strip())
+        name = normalize_map_name(name)
         if not name:
             raise RuntimeError('地图名不能为空')
         map_dir = os.path.join(MAPS_ROOT, name)
