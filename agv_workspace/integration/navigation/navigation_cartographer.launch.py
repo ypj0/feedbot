@@ -86,7 +86,13 @@ def generate_launch_description():
             output="screen",
         ),
         ExecuteProcess(
-            cmd=["/navcfg/charge_dock_node_cpp"],
+            cmd=[
+                "/navcfg/charge_dock_node_cpp",
+                "--ros-args",
+                "-p", "reverse_kp_yaw:=1.2",
+                "-p", "reverse_kp_lat:=1.5",
+                "-p", "reverse_max_omega:=0.3",
+            ],
             output="screen",
         ),
         Node(
