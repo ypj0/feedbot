@@ -183,6 +183,14 @@ class NavNode(Node):
         self.route_active = False
         self.route_points = []
         self.route_index = 0
+        self.route_last_point = None
+        self.recording = False
+        self.record_points = []
+        self.record_hold_pose = None
+        self.record_armed = True
+        self.record_charge_since = None
+        self.record_charge_armed = False
+        self.record_start_pose = None
         self.route_pause_until = None
         self.route_finish_dock = False
         self.pose_at = 0.0
@@ -536,6 +544,7 @@ class NavNode(Node):
             return
         point = self.route_points[self.route_index]
         self.route_index += 1
+        self.route_last_point = point
         try:
             self.go(point['x'], point['y'], point.get('yaw', 0.0))
         except Exception as error:
@@ -569,6 +578,70 @@ class NavNode(Node):
         self.route_finish_dock = False
         self.cancel()
         return {'ok': True}
+
+    def _taught_route_path(self):
+        name = (getattr(self.state, 'current_map', None) or '').strip()
+        if not name:
+            try:
+                name = open(os.path.join(MAPS_ROOT, 'current_map.txt')).read().strip()
+            except Exception:
+                name = ''
+        if not name:
+            return None
+        return os.path.join(MAPS_ROOT, name, 'taught_route.json')
+
+    def route_record_start(self):
+        self.recording = True
+        self.record_points = []
+        self.record_hold_pose = None
+        self.record_armed = True
+        self.record_charge_since = None
+        self.record_charge_armed = getattr(self, 'charge_status', 0) == 0
+        pose = getattr(self.state, 'pose', None)
+        self.record_start_pose = (float(pose['x']), float(pose['y'])) if isinstance(pose, dict) else None
+        return {'ok': True, 'recording': True}
+
+    def route_record_stop(self):
+        self.recording = False
+        path = self._taught_route_path()
+        if not path:
+            raise RuntimeError('没有当前地图')
+        points = list(self.record_points)
+        end = getattr(self.state, 'pose', None)
+        end_xy = (float(end['x']), float(end['y'])) if isinstance(end, dict) else None
+        def far(point, ref):
+            return ref is None or math.hypot(point['x'] - ref[0], point['y'] - ref[1]) > 0.8
+        if self.record_start_pose is not None:
+            points = [point for point in points if far(point, self.record_start_pose)]
+        if end_xy is not None:
+            points = [point for point in points if far(point, end_xy)]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        payload = {'points': points, 'created': time.time()}
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        os.replace(tmp, path)
+        self.record_points = points
+        return {'ok': True, 'points': len(points)}
+
+    def route_run_taught(self):
+        path = self._taught_route_path()
+        if not path or not os.path.exists(path):
+            raise RuntimeError('没有录制路线')
+        with open(path, 'r', encoding='utf-8') as handle:
+            data = json.load(handle)
+        points = data.get('points') or []
+        if not points:
+            raise RuntimeError('录制路线为空')
+        self.route_points = [{'x': float(point['x']), 'y': float(point['y']),
+                              'yaw': float(point.get('yaw', 0.0)), 'feed': True}
+                             for point in points]
+        self.route_index = 0
+        self.route_active = True
+        self.route_pause_until = None
+        self.route_finish_dock = True
+        self.route_step()
+        return {'ok': True, 'total': len(self.route_points)}
 
     def cart_request(self, method, path, body=None):
         data = json.dumps(body or {}).encode() if body is not None else None
@@ -1247,6 +1320,37 @@ class NavNode(Node):
             yawv = math.atan2(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z))
             self.state.set('pose', dict(x=tr.translation.x, y=tr.translation.y, yaw=yawv))
             self.pose_at = time.time()
+            if self.recording:
+                now = time.time()
+                x, y = tr.translation.x, tr.translation.y
+                if self.record_hold_pose is None:
+                    self.record_hold_pose = (x, y, now)
+                else:
+                    hx, hy, t0 = self.record_hold_pose
+                    if math.hypot(x - hx, y - hy) > 0.06:
+                        self.record_hold_pose = (x, y, now)
+                    elif now - t0 >= 3.0 and self.record_armed:
+                        self.record_points.append({'x': round(x, 4), 'y': round(y, 4),
+                                                   'yaw': round(yawv, 4)})
+                        self.record_armed = False
+                if not self.record_armed and self.record_points:
+                    last = self.record_points[-1]
+                    if math.hypot(x - last['x'], y - last['y']) > 0.35:
+                        self.record_armed = True
+                        self.record_hold_pose = (x, y, now)
+                charge = getattr(self, 'charge_status', 0)
+                if charge == 0:
+                    self.record_charge_armed = True
+                    self.record_charge_since = None
+                elif self.record_charge_armed:
+                    if self.record_charge_since is None:
+                        self.record_charge_since = now
+                    elif now - self.record_charge_since >= 2.0:
+                        try:
+                            self.route_record_stop()
+                            self.get_logger().info('route recording stopped on charge')
+                        except Exception as error:
+                            self.get_logger().warn('route recording stop failed: %s' % error)
         except TransformException:
             pass
         self.tick_nav()
@@ -1430,6 +1534,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, self.node.navpoint_delete(body.get('name')))
             if self.path == '/api/route/run':
                 return self.reply(200, self.node.route_run(body.get('names')))
+            if self.path == '/api/route/record/start':
+                return self.reply(200, self.node.route_record_start())
+            if self.path == '/api/route/record/stop':
+                return self.reply(200, self.node.route_record_stop())
+            if self.path == '/api/route/run_taught':
+                return self.reply(200, self.node.route_run_taught())
             if self.path == '/api/route/cancel':
                 return self.reply(200, self.node.route_cancel())
             if self.path == '/api/dock/get':

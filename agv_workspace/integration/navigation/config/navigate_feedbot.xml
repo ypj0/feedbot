@@ -1,0 +1,16 @@
+<!--
+  Feedbot 路线导航行为树：每个导航点只规划一次，随后沿路径走完，
+  不再周期性重规划；动作确认等待 10s，避免规划器稍慢就被判超时。
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <PipelineSequence name="NavigateWithReplanning">
+      <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+      <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+      <GoalUpdatedController>
+        <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}" server_timeout="10000"/>
+      </GoalUpdatedController>
+      <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}" server_timeout="10000"/>
+    </PipelineSequence>
+  </BehaviorTree>
+</root>

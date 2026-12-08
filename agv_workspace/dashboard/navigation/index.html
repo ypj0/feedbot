@@ -138,6 +138,13 @@ canvas{display:block;width:100%;height:100%}
           <button class="btn d" id="routeCancel">取消路线</button>
         </div>
         <div class="btns" style="margin-top:6px">
+          <button class="btn s" id="routeRecord">开始记录</button>
+          <button class="btn d" id="routeRecordStop">结束记录</button>
+        </div>
+        <div class="btns" style="margin-top:6px">
+          <button class="btn p" id="routeReplay">执行记录路线</button>
+        </div>
+        <div class="btns" style="margin-top:6px">
           <button class="btn s" id="relocalize">重新定位</button>
         </div>
         <div class="sec" style="margin-top:10px">
@@ -399,8 +406,11 @@ function renderPoints(){const box=$('pointList');box.innerHTML='';navPoints.forE
 $('pointList').addEventListener('dragover',e=>e.preventDefault());
 $('pointList').addEventListener('drop',e=>{e.preventDefault();const from=e.dataTransfer.getData('text/plain');const nodes=[...$('pointList').children];const target=e.target.closest('[data-name]');if(!target||!from)return;const to=target.getAttribute('data-name');const fromI=navPoints.findIndex(p=>p.name===from);const toI=navPoints.findIndex(p=>p.name===to);if(fromI<0||toI<0||fromI===toI)return;const [moved]=navPoints.splice(fromI,1);navPoints.splice(toI,0,moved);renderPoints();});
 $('pointAdd').onclick=async()=>{const name=$('pointName').value.trim();if(!name){alert('请输入导航点名称');return;}if(!current||!current.pose){alert('当前位置不可用');return;}try{const r=await post('/api/navpoints/add',{name});if(r.error){$('action').textContent='添加导航点失败：'+r.error;}else{navPoints=(r.points||[]).slice();renderPoints();draw();$('pointName').value='';$('action').textContent='已添加导航点：'+name;}}catch(e){$('action').textContent='添加导航点失败：'+e.message;}};
-$('routeRun').onclick=async()=>{if(!navPoints.length){alert('请先添加导航点');return;}if(!confirm('按当前顺序执行路线？\n'+navPoints.map((p,i)=>(i+1)+'.'+p.name).join('\n')))return;try{const r=await post('/api/route/run',{names:navPoints.map(p=>p.name)});if(r.error){$('action').textContent='路线启动失败：'+r.error;}else{$('action').textContent='路线已启动，共 '+r.total+' 个点';}}catch(e){$('action').textContent='路线启动失败：'+e.message;}};
+$('routeRun').onclick=async()=>{if(!confirm('按录制路线执行？\n自动脱桩 → 逐点投料 → 自动回充'))return;try{const r=await post('/api/route/run_taught',{});if(r.error){$('action').textContent='路线启动失败：'+r.error;}else{$('action').textContent='录制路线已启动，共 '+r.total+' 个点';}}catch(e){$('action').textContent='路线启动失败：'+e.message;}};
 $('routeCancel').onclick=async()=>{try{const r=await post('/api/route/cancel',{});if(r.error){$('action').textContent='取消路线失败：'+r.error;}else{$('action').textContent='已取消路线';}}catch(e){$('action').textContent='取消路线失败：'+e.message;}};
+$('routeRecord').onclick=async()=>{try{const r=await post('/api/route/record/start',{});$('action').textContent=r.error?('记录启动失败：'+r.error):'开始推车：每个目标点停 5 秒，回到桩上自动结束';}catch(e){$('action').textContent='记录启动失败：'+e.message;}};
+$('routeRecordStop').onclick=async()=>{try{const r=await post('/api/route/record/stop',{});$('action').textContent=r.error?('保存失败：'+r.error):('已保存 '+r.points+' 个点');}catch(e){$('action').textContent='保存失败：'+e.message;}};
+$('routeReplay').onclick=async()=>{if(!confirm('按录制路线执行？'))return;try{const r=await post('/api/route/run_taught',{});$('action').textContent=r.error?('启动失败：'+r.error):('录制路线已启动，共 '+r.total+' 个点');}catch(e){$('action').textContent='启动失败：'+e.message;}};
 refreshMaps();
 refreshPoints();
 
